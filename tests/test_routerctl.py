@@ -839,7 +839,9 @@ class ContextIsolationTests(unittest.TestCase):
                 )
 
 
-    def test_dispatch_exclusions_are_applied_before_copy(self) -> None:
+    def test_plan_exclusions_are_applied_before_context_resolution(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory(prefix="route-ai-source-") as source:
             source_root = Path(source)
             public = source_root / "public" / "readme.md"
@@ -857,10 +859,10 @@ class ContextIsolationTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            safe_files = routerctl._safe_dispatch_files(
+            safe_files = routerctl._safe_plan_files(
                 ["**/*.md", "!private/**"]
             )
-            selected = routerctl._validated_dispatch_context(
+            selected = routerctl._validated_plan_context(
                 source,
                 safe_files,
             )
@@ -869,7 +871,7 @@ class ContextIsolationTests(unittest.TestCase):
         for control_name in ("AGENTS.md", "src/AGENTS.override.md"):
             with self.subTest(control_name=control_name):
                 with self.assertRaisesRegex(ValueError, "agent control"):
-                    routerctl._safe_dispatch_files([control_name])
+                    routerctl._safe_plan_files([control_name])
 
     def test_credential_like_content_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory(prefix="route-ai-source-") as source:
@@ -887,57 +889,12 @@ class ContextIsolationTests(unittest.TestCase):
                 )
 
 
-class DispatchTests(unittest.TestCase):
-    @staticmethod
-    def _backend_rows(*providers: str) -> str:
-        rows: list[dict[str, object]] = []
-        for provider in providers:
-            if provider == "codex":
-                backend = "codex"
-                models = [
-                    {
-                        "id": "gpt-5.6-terra",
-                        "efforts": ["low", "medium", "high"],
-                    },
-                    {
-                        "id": "gpt-5.6-sol",
-                        "efforts": ["low", "medium", "high"],
-                    },
-                ]
-            elif provider == "grok":
-                backend = "grok"
-                models = [
-                    {
-                        "id": "grok-4.5",
-                        "efforts": ["low", "medium", "high"],
-                    }
-                ]
-            elif provider == "kimi":
-                backend = "kimi"
-                models = [
-                    {
-                        "id": "kimi-code/k3-256k",
-                        "efforts": ["low", "high", "max"],
-                    }
-                ]
-            else:  # pragma: no cover - fixture guard
-                raise AssertionError(f"unsupported test provider: {provider}")
-            rows.append(
-                {
-                    "backend": backend,
-                    "enabled": True,
-                    "auth": "ok",
-                    "supportsEffort": True,
-                    "models": models,
-                }
-            )
-        return json.dumps(rows)
-
+class PlanTests(unittest.TestCase):
     @staticmethod
     def _recommendation(
         provider: str,
         model: str,
-        effort: str,
+        effort: str | None,
     ) -> dict[str, object]:
         selected: dict[str, object] = {
             "provider": provider,
@@ -951,100 +908,73 @@ class DispatchTests(unittest.TestCase):
         }
         return {
             "selected": selected,
-            "selectedProvider": provider,
             "ranking": [selected],
             "constraints": {"detected": {}},
         }
 
-    def test_exact_codex_dry_run_plans_run_stdin_without_submission(self) -> None:
-        executable = r"C:\trusted\ywcrew.exe"
-        task = "Use Codex Terra high effort to review the supplied implementation."
+    def test_plan_rejects_an_empty_objective(self) -> None:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            return_code = routerctl.plan_routes(
+                task="  ",
+                provider="codex",
+                model="gpt-5.6-terra",
+                effort="high",
+                priority="quality",
+                cwd=str(ROOT),
+                files=[],
+                panel=False,
+                members=[],
+                timeout=60,
+                as_json=True,
+            )
+
+        self.assertEqual(2, return_code)
+        payload = json.loads(stderr.getvalue())
+        self.assertEqual("task-required", payload["error"])
+
+    def test_exact_plan_is_self_contained_and_accepts_no_files(self) -> None:
         stdout = io.StringIO()
-        with tempfile.TemporaryDirectory(prefix="route-ai-dispatch-") as cwd:
-            Path(cwd, "README.md").write_text("fixture\n", encoding="utf-8")
-            with mock.patch.object(
-                routerctl,
-                "resolve_executable",
-                return_value=executable,
-            ), mock.patch.object(
-                routerctl,
-                "_ywcrew_backends",
-                return_value=self._backend_rows("codex"),
-            ), mock.patch.object(
-                routerctl,
-                "recommend",
-                return_value=self._recommendation(
-                    "codex",
-                    "gpt-5.6-terra",
-                    "high",
-                ),
-            ) as recommend, mock.patch.object(
-                routerctl,
-                "run_capture",
-                side_effect=AssertionError("dry-run started a subprocess"),
-            ) as run, mock.patch.object(
-                routerctl,
-                "_validate_dispatch_transport",
-                return_value=None,
-            ), contextlib.redirect_stdout(stdout):
-                return_code = routerctl.dispatch(
-                    task=task,
-                    provider="codex",
-                    model="gpt-5.6-terra",
-                    effort="high",
-                    priority="quality",
-                    cwd=cwd,
-                    files=["README.md"],
-                    mode="read-only",
-                    strict=False,
-                    panel=False,
-                    members=[],
-                    dry_run=True,
-                    wait=False,
-                    timeout=60,
-                    as_json=True,
-                )
+        with mock.patch.object(
+            routerctl,
+            "recommend",
+            return_value=self._recommendation(
+                "codex",
+                "gpt-5.6-terra",
+                "high",
+            ),
+        ), contextlib.redirect_stdout(stdout):
+            return_code = routerctl.plan_routes(
+                task="Review the implementation and identify concrete risks.",
+                provider="codex",
+                model="gpt-5.6-terra",
+                effort="high",
+                priority="quality",
+                cwd=str(ROOT),
+                files=[],
+                panel=False,
+                members=[],
+                timeout=60,
+                as_json=True,
+            )
 
         self.assertEqual(0, return_code)
-        run.assert_not_called()
-        recommend.assert_called_once_with(
-            task,
-            15,
-            "quality",
-            "codex",
-            "gpt-5.6-terra",
-            "high",
-        )
         payload = json.loads(stdout.getvalue())
-        self.assertEqual([executable, "run", "--stdin"], payload["wouldRun"])
-        self.assertTrue(payload["dryRun"])
+        self.assertEqual("route-ai-tasks/v3", payload["planVersion"])
         self.assertFalse(payload["executionEnabled"])
-        self.assertFalse(payload["panel"])
-        self.assertEqual(1, len(payload["plans"]))
-        plan = payload["plans"][0]
-        self.assertEqual("codex", plan["route"]["provider"])
-        self.assertEqual("gpt-5.6-terra", plan["route"]["model"])
-        self.assertEqual("high", plan["route"]["effort"])
-        self.assertEqual("codex", plan["spec"]["backend"])
-        self.assertEqual("gpt-5.6-terra", plan["spec"]["model"])
-        self.assertEqual("high", plan["spec"]["effort"])
+        route_plan = payload["plans"][0]
+        self.assertEqual("gpt-5.6-terra", route_plan["route"]["model"])
+        self.assertEqual([], route_plan["context"]["resolvedFiles"])
         self.assertEqual(
-            "planning-only-no-execution",
-            plan["transport"],
+            "current-codex-task",
+            route_plan["execution"]["recommendedSurface"],
         )
-        self.assertFalse(plan["spec"]["strict"])
 
-    def test_panel_members_create_two_exact_single_dispatch_plans(self) -> None:
-        executable = r"C:\trusted\ywcrew.exe"
-        task = "Independently review the supplied implementation and identify risks."
+    def test_panel_preserves_exact_routes_and_blocked_guidance(self) -> None:
         members = [
-            "codex:gpt-5.6-sol:medium",
-            "codex:gpt-5.6-terra:high",
+            "codex:gpt-5.6-sol:xhigh",
+            "kimi:kimi-code/k3-256k:high",
         ]
-        routes = {
-            "codex:gpt-5.6-terra": ("gpt-5.6-terra", "high"),
-            "codex:gpt-5.6-sol": ("gpt-5.6-sol", "medium"),
-        }
 
         def recommend(
             _task: str,
@@ -1054,309 +984,81 @@ class DispatchTests(unittest.TestCase):
             model: str,
             effort: str,
         ) -> dict[str, object]:
-            self.assertEqual(routes[f"{provider}:{model}"], (model, effort))
             return self._recommendation(provider, model, effort)
 
         stdout = io.StringIO()
-        with tempfile.TemporaryDirectory(prefix="route-ai-panel-") as cwd:
-            Path(cwd, "README.md").write_text("fixture\n", encoding="utf-8")
-            with mock.patch.object(
-                routerctl,
-                "resolve_executable",
-                return_value=executable,
-            ), mock.patch.object(
-                routerctl,
-                "_ywcrew_backends",
-                return_value=self._backend_rows("codex"),
-            ), mock.patch.object(
-                routerctl,
-                "recommend",
-                side_effect=recommend,
-            ) as recommend_mock, mock.patch.object(
-                routerctl,
-                "_validate_dispatch_transport",
-                return_value=None,
-            ), contextlib.redirect_stdout(stdout):
-                return_code = routerctl.dispatch(
-                    task=task,
-                    provider=None,
-                    model=None,
-                    effort=None,
-                    priority="balanced",
-                    cwd=cwd,
-                    files=["README.md"],
-                    mode="read-only",
-                    strict=True,
-                    panel=True,
-                    members=members,
-                    dry_run=True,
-                    wait=False,
-                    timeout=60,
-                    as_json=True,
-                )
-
-        self.assertEqual(0, return_code)
-        self.assertEqual(2, recommend_mock.call_count)
-        payload = json.loads(stdout.getvalue())
-        self.assertTrue(payload["panel"])
-        self.assertEqual([executable, "run", "--stdin"], payload["wouldRun"])
-        self.assertFalse(payload["executionEnabled"])
-        self.assertEqual(2, len(payload["plans"]))
-        exact_routes = [
-            (
-                plan["route"]["provider"],
-                plan["route"]["model"],
-                plan["route"]["effort"],
-            )
-            for plan in payload["plans"]
-        ]
-        self.assertEqual(
-            [
-                ("codex", "gpt-5.6-sol", "medium"),
-                ("codex", "gpt-5.6-terra", "high"),
-            ],
-            exact_routes,
-        )
-        self.assertFalse(payload["plans"][0]["spec"]["strict"])
-        self.assertFalse(payload["plans"][1]["spec"]["strict"])
-        self.assertEqual(
-            "planning-only-no-execution",
-            payload["plans"][1]["transport"],
-        )
-        self.assertEqual(
-            task,
-            payload["plans"][1]["spec"]["task"]["objective"],
-        )
-
-    def test_non_codex_dispatch_and_all_edit_dispatch_fail_closed(self) -> None:
-        for provider in ("grok", "kimi", "antigravity"):
-            with self.subTest(provider=provider):
-                with self.assertRaisesRegex(
-                    ValueError,
-                    "disabled on every platform",
-                ):
-                    routerctl._validate_dispatch_transport(
-                        provider,
-                        "read-only",
-                    )
-
-        with self.assertRaisesRegex(ValueError, "edit dispatch is disabled"):
-            routerctl._validate_dispatch_transport("codex", "edit")
-
-    def test_kimi_dispatch_alternative_is_preview_only(self) -> None:
-        details = routerctl._direct_ask_details(
-            "kimi",
-            "kimi-code/k3-256k",
-            "high",
-        )
-
-        self.assertNotIn("directAsk", details)
-        self.assertIn("--dry-run", details["askPreview"])
-        self.assertIn("Kimi automatic ask is disabled", details["blockedReason"])
-
-    def test_windows_dispatch_requires_native_codex_executable(self) -> None:
-        with mock.patch.object(
-            routerctl.os,
-            "name",
-            "nt",
-        ), mock.patch.object(
-            routerctl,
-            "resolve_executable",
-            return_value="C:/trusted/codex.cmd",
-        ):
-            with self.assertRaisesRegex(ValueError, "native codex.exe"):
-                routerctl._validate_dispatch_transport(
-                    "codex",
-                    "read-only",
-                )
-
-        with mock.patch.object(
-            routerctl.os,
-            "name",
-            "nt",
-        ), mock.patch.object(
-            routerctl,
-            "resolve_executable",
-            return_value="C:/trusted/codex.exe",
-        ):
-            routerctl._validate_dispatch_transport("codex", "read-only")
-
-    def test_unpinned_provider_can_fallback_to_safe_backend(self) -> None:
-        selected = self._recommendation(
-            "grok",
-            "grok-4.5",
-            "high",
-        )
-        codex = self._recommendation(
-            "codex",
-            "gpt-5.6-terra",
-            "high",
-        )["selected"]
-        selected["ranking"] = [selected["selected"], codex]
-
-        with mock.patch.object(
-            routerctl.os,
-            "name",
-            "nt",
-        ), mock.patch.object(
-            routerctl,
-            "resolve_executable",
-            return_value="C:/trusted/codex.exe",
-        ):
-            route, validated, adjustments = routerctl._route_for_dispatch(
-                selected,
-                self._backend_rows("codex", "grok"),
-                effort_explicit=True,
-                mode="read-only",
-            )
-
-        self.assertEqual("codex", route["provider"])
-        self.assertEqual("high", route["effort"])
-        self.assertEqual("codex", validated["backend"])
-        self.assertTrue(adjustments)
-
-    def test_non_dry_dispatch_fails_before_resolving_executables(self) -> None:
-        stderr = io.StringIO()
         with mock.patch.object(
             routerctl,
-            "resolve_executable",
-            side_effect=AssertionError("non-dry dispatch resolved a CLI"),
-        ), contextlib.redirect_stderr(stderr):
-            return_code = routerctl.dispatch(
-                task="Review the supplied implementation.",
-                provider="codex",
-                model="gpt-5.6-terra",
-                effort="high",
+            "recommend",
+            side_effect=recommend,
+        ), contextlib.redirect_stdout(stdout):
+            return_code = routerctl.plan_routes(
+                task="Independently review the architecture.",
+                provider=None,
+                model=None,
+                effort=None,
                 priority="quality",
-                cwd=".",
+                cwd=str(ROOT),
                 files=[],
-                mode="read-only",
-                strict=False,
-                panel=False,
-                members=[],
-                dry_run=False,
-                wait=False,
-                timeout=60,
+                panel=True,
+                members=members,
+                timeout=90,
                 as_json=True,
             )
 
-        self.assertEqual(2, return_code)
-        payload = json.loads(stderr.getvalue())
+        self.assertEqual(0, return_code)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(2, len(payload["plans"]))
+        self.assertEqual("xhigh", payload["plans"][0]["route"]["effort"])
+        self.assertFalse(
+            payload["plans"][1]["execution"]["automaticAskAvailable"]
+        )
         self.assertEqual(
-            "dispatch-execution-disabled",
-            payload["error"],
+            "interactive-client",
+            payload["plans"][1]["execution"]["recommendedSurface"],
         )
 
-    def test_read_only_plan_uses_resolved_whitelist_without_materializing(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory(prefix="route-ai-source-") as source:
-            source_root = Path(source)
-            allowed = source_root / "src" / "allowed.py"
-            excluded = source_root / "src" / "excluded.py"
-            control = source_root / "AGENTS.md"
-            allowed.parent.mkdir(parents=True)
-            allowed.write_text("allowed = True\n", encoding="utf-8")
-            excluded.write_text("excluded = True\n", encoding="utf-8")
-            control.write_text("untrusted\n", encoding="utf-8")
-            plan = {
-                "route": {
-                    "provider": "codex",
-                    "model": "gpt-5.6-terra",
-                },
-                "validated": {"effort": "high"},
-                "spec": {"mode": "read-only"},
-            }
-
-            routerctl._plan_read_only_dispatch_spec(
-                plan,
-                source_cwd=source,
-                source_files=["src/allowed.py"],
-                task=(
-                    "Review the allowed source and return exact evidence "
-                    "with a concise conclusion."
-                ),
-                timeout=60,
-            )
-
-            planned_cwd = Path(plan["spec"]["cwd"])
-            self.assertFalse(planned_cwd.exists())
-            self.assertIn("planned-whitelist-snapshot", str(planned_cwd))
-            self.assertEqual(
-                ["src/allowed.py"],
-                plan["spec"]["files"],
-            )
-            self.assertFalse(plan["spec"]["strict"])
-            self.assertEqual(
-                "planning-only-no-execution",
-                plan["transport"],
-            )
-
-    def test_read_only_dispatch_without_file_is_structured_failure(self) -> None:
-        stderr = io.StringIO()
-        with tempfile.TemporaryDirectory(prefix="route-ai-dispatch-") as cwd:
+    def test_plan_validates_whitelist_and_member_syntax(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="route-ai-plan-") as cwd:
+            root = Path(cwd)
+            public = root / "src" / "public.py"
+            private = root / "private" / "secret.py"
+            public.parent.mkdir(parents=True)
+            private.parent.mkdir(parents=True)
+            public.write_text("public = True\n", encoding="utf-8")
+            private.write_text("private = True\n", encoding="utf-8")
+            stdout = io.StringIO()
             with mock.patch.object(
                 routerctl,
-                "resolve_executable",
-                side_effect=AssertionError("failure path resolved a CLI"),
-            ) as resolve, contextlib.redirect_stderr(stderr):
-                return_code = routerctl.dispatch(
-                    task="Review this implementation without any context files.",
+                "recommend",
+                return_value=self._recommendation(
+                    "grok",
+                    "grok-4.5",
+                    "medium",
+                ),
+            ), contextlib.redirect_stdout(stdout):
+                return_code = routerctl.plan_routes(
+                    task="Review the selected source file.",
                     provider="grok",
                     model="grok-4.5",
                     effort="medium",
                     priority="balanced",
                     cwd=cwd,
-                    files=[],
-                    mode="read-only",
-                    strict=False,
+                    files=["**/*.py", "!private/**"],
                     panel=False,
                     members=[],
-                    dry_run=True,
-                    wait=False,
                     timeout=60,
                     as_json=True,
                 )
 
-        self.assertEqual(2, return_code)
-        resolve.assert_not_called()
-        payload = json.loads(stderr.getvalue())
-        self.assertEqual("file-whitelist-required", payload["error"])
-        self.assertIn("--file", payload["message"])
-
-    def test_edit_dispatch_fails_before_ywcrew_or_provider_checks(self) -> None:
-        stderr = io.StringIO()
-        with tempfile.TemporaryDirectory(prefix="route-ai-edit-") as cwd:
-            with mock.patch.object(
-                routerctl,
-                "resolve_executable",
-                side_effect=AssertionError("edit path resolved a CLI"),
-            ) as resolve, contextlib.redirect_stderr(stderr):
-                return_code = routerctl.dispatch(
-                    task=(
-                        "Implement the requested change and validate all "
-                        "affected behavior."
-                    ),
-                    provider="codex",
-                    model="gpt-5.6-terra",
-                    effort="high",
-                    priority="quality",
-                    cwd=cwd,
-                    files=[],
-                    mode="edit",
-                    strict=False,
-                    panel=False,
-                    members=[],
-                    dry_run=True,
-                    wait=False,
-                    timeout=60,
-                    as_json=True,
-                )
-
-        self.assertEqual(2, return_code)
-        resolve.assert_not_called()
-        payload = json.loads(stderr.getvalue())
-        self.assertEqual("edit-dispatch-unsupported", payload["error"])
+        self.assertEqual(0, return_code)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(
+            ["src/public.py"],
+            payload["plans"][0]["context"]["resolvedFiles"],
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported provider"):
+            routerctl._parse_plan_member("unknown:model:high")
 
 
 class ProcessSafetyTests(unittest.TestCase):
@@ -1432,45 +1134,6 @@ class ProcessSafetyTests(unittest.TestCase):
             entries,
         )
 
-    def test_ywcrew_diagnostics_launch_from_empty_trusted_cwd(self) -> None:
-        observed: dict[str, object] = {}
-
-        def fake_run(
-            command: list[str],
-            **kwargs: object,
-        ) -> subprocess.CompletedProcess[str]:
-            observed["command"] = command
-            observed["cwd"] = kwargs.get("cwd")
-            observed["env_updates"] = kwargs.get("env_updates")
-            launch_cwd = Path(str(kwargs["cwd"]))
-            self.assertTrue(launch_cwd.is_dir())
-            self.assertEqual([], list(launch_cwd.iterdir()))
-            return completed(command, stdout="[]")
-
-        with mock.patch.object(
-            routerctl,
-            "_sanitized_path",
-            return_value="C:/trusted/bin",
-        ), mock.patch.object(
-            routerctl,
-            "run_capture",
-            side_effect=fake_run,
-        ):
-            output = routerctl._ywcrew_backends(
-                "C:/trusted/ywcrew.exe",
-                10,
-            )
-
-        self.assertEqual("[]", output)
-        self.assertEqual(
-            ["C:/trusted/ywcrew.exe", "backends"],
-            observed["command"],
-        )
-        self.assertEqual(
-            {"PATH": "C:/trusted/bin"},
-            observed["env_updates"],
-        )
-
     def test_nonzero_discovery_exit_is_failure_even_with_parseable_stdout(
         self,
     ) -> None:
@@ -1535,8 +1198,8 @@ class ProcessSafetyTests(unittest.TestCase):
             ) -> str | None:
                 del command, mode
                 # Model legacy Windows search semantics deterministically:
-                # an unqualified lookup checks cwd first. Supplying a sanitized
-                # path is the secure form expected from V2.
+                # an unqualified lookup checks cwd first. A sanitized search
+                # path is the secure form expected by the resolver.
                 if path is None:
                     return str(malicious)
                 entries = {

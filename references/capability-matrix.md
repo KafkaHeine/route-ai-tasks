@@ -71,17 +71,17 @@ Choose the execution pattern separately from the model:
 | “Which model?”, comparison, or quota check | `status` and/or `recommend`; report only | Do not consume model quota merely because the skill triggered |
 | Explicit provider/model/effort | Exact single route | Verify availability; never silently substitute; reject a requested Claude effort and offer the exact Claude model without one |
 | Focused second opinion | One bounded `ask` | Give minimum context and independently verify the answer; Kimi and Antigravity automatic ask are disabled |
-| Consequential architecture, security, or difficult review | At most two bounded `ask` calls or current-session collaboration | Hide one answer from the other; `dispatch --dry-run` may preview exact member routes but never executes them |
+| Consequential architecture, security, or difficult review | At most two bounded `ask` calls or current-session collaboration | Hide one answer from the other; `plan --panel` may preview exact member routes but never executes them |
 | Independent bulk work | Bounded `ask` calls or current-session collaboration | Prefer quota-efficient routes; preserve input/output association and isolate failures |
-| Implementation | Current Codex session | V2 disables every ywcrew execution path; implement and validate locally |
+| Implementation | Current Codex session | Keep edits, commands, and validation in the current task |
 | Current facts or X/Web discourse | Retrieval plus synthesis | Enable retrieval explicitly and cite original sources, not model output |
 
 For a panel, optimize for complementary failure modes rather than two nearly
 identical routes. Synthesize consensus, disagreement, evidence quality, and a
 final recommendation. For batch work, split only genuinely independent items,
 cap concurrency, and retry failed items individually rather than rerunning the
-whole batch. Use `dispatch --dry-run` only to inspect a plan; apply the exact
-V2 boundaries in `model-catalog.md` before any external consultation.
+whole batch. Use `plan` only to inspect routes; apply the exact boundaries in
+`model-catalog.md` before any external consultation.
 
 ## Long-context routing
 
@@ -179,7 +179,8 @@ incorrectly exclude the other family.
 - Do not assume `Claude ... Thinking` equals a documented High or Max setting;
   Antigravity does not expose the exact internal effort.
 - Do not assume GPT-OSS is local/private because its weights are open.
-- Do not bypass a router transport failure by calling `ywcrew` directly.
+- Do not turn a route plan into an external invocation without user
+  authorization and the provider-specific safety boundary.
 - Do not use Gemini 3.5 as the default merely because it may be fast; 3.6 is
   the newer workhorse and generally needs fewer tokens/tool loops.
 - Do not call any provider “best at Chinese” or “best at frontend” without

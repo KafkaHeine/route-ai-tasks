@@ -15,7 +15,7 @@ Evidence labels:
 ## Contents
 
 - [Invocation semantics](#invocation-semantics)
-- [ywcrew 0.1.x dispatch planning](#ywcrew-01x-dispatch-planning)
+- [Planning and invocation boundaries](#planning-and-invocation-boundaries)
 - [Codex / ChatGPT](#codex--chatgpt)
 - [Grok / SuperGrok](#grok--supergrok)
 - [Kimi Code](#kimi-code)
@@ -41,46 +41,26 @@ Pass only reasoning controls that the installed provider exposes:
 Runtime discovery and CLI validation override this table. Start a fresh
 delegate session when changing model or reasoning level.
 
-## ywcrew 0.1.x dispatch planning
+## Planning and invocation boundaries
 
-V2 uses an already installed `ywcrew` executable only to inspect compatible
-backends and preview TaskSpecs. `routerctl.py dispatch --dry-run` never calls
-`ywcrew run`, invokes a model, creates a run ID, copies a snapshot, or writes
-ywcrew task/run/thread data. A non-dry request fails closed with
-`dispatch-execution-disabled`.
+`routerctl.py plan` is a self-contained, non-executing route planner. It
+checks runtime availability, quotas, explicit model/effort constraints, and an
+optional file whitelist. It never invokes a provider, copies context, or starts
+a background task.
 
-Do not run `ywcrew install` or `ywcrew refresh`, because either may expose a
-second user-facing Skill. Do not bypass the router with `ywcrew run`: ywcrew
-0.1.x does not provide a verified filesystem-read boundary, and edit-worktree
-setup can fall back to the original working tree.
+`ask` is available automatically only for Codex and Grok:
 
-Every plan requires at least one `--file` include glob. Planning excludes
-model-control files such as `AGENTS.md`,
-`AGENTS.override.md`, `CLAUDE.md`, `GEMINI.md`, and `GROK.md`, even when an
-include glob matches them. Audit such a file with `ask --file ...`, which nests
-it below `context/` and labels included files as untrusted data. Do not place a
-control file at the delegated workspace root.
+| Provider | Automatic ask | Boundary |
+|---|---|---|
+| Codex | Enabled | Ignores user config/rules and uses the read-only sandbox |
+| Grok | Enabled | Explore agent, `dontAsk`, strict sandbox, read-only built-in tool allowlist, and explicit MCP/Bash/Edit/Write denials |
+| Kimi | Disabled | Use `plan` or an explicitly approved interactive client |
+| Antigravity | Disabled | Use `plan` or an explicitly approved interactive client |
 
-| Provider | Windows plan | macOS plan | Actual dispatch |
-|---|---|---|---|
-| Codex | Exact route and TaskSpec preview | Exact route and TaskSpec preview | Fails closed |
-| Grok | Backend is not eligible for an executable plan; use bounded `ask` | Same | Fails closed |
-| Kimi | Backend is not eligible; automatic `ask` also fails closed | Same | Fails closed |
-| Antigravity | Backend is not eligible; automatic `ask` also fails closed | Same | Fails closed |
+These controls minimize supplied context; they do not prove that the whole
+machine is unreadable. Provider CLIs may retain prompts, transcripts, or tool
+output in their user-data directories. Never include secrets.
 
-Codex `ask` ignores user config/rules and uses its read-only sandbox. Grok
-`ask` uses the Explore agent, `dontAsk`, a strict sandbox, a read-only built-in
-tool allowlist, and explicit denials for MCP, Bash, Edit, and Write. These calls
-still minimize supplied context rather than proving that the whole machine is
-unreadable. Kimi Code prompt mode has no verified non-interactive read-only
-boundary. Antigravity headless mode cannot disable inherited plugins, MCP,
-agents, and persistent permissions. V2 permits only dry-run previews for Kimi
-and Antigravity `ask`.
-
-Provider CLIs may retain transcripts, prompts, or tool output in their own user
-data directories even after the temporary workspace is deleted. Never include
-secrets. Panel member syntax is `provider[:model[:effort]]`; the plan preserves
-each exact member route but does not execute either member.
 
 ## Codex / ChatGPT
 

@@ -1,4 +1,4 @@
 interface:
   display_name: "智能精确模型调度器"
   short_description: "按能力、速度、额度和任务类型选择具体模型，安全调用有界顾问"
-  default_prompt: "Use $route-ai-tasks 检查当前任务的模型与额度适配，推荐精确路由；仅在我明确要求时调用有界顾问，派单只做 dry-run 预演。"
+  default_prompt: "Use $route-ai-tasks 检查当前任务的模型与额度适配，推荐或规划精确路由；仅在我明确要求时调用有界顾问。"
