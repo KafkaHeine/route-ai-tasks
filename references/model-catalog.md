@@ -1,8 +1,9 @@
 # Verified model catalog
 
 Snapshot date: **2026-07-31**. This catalog combines official documentation
-with the models actually exposed by the installed CLIs on this Mac. Re-run
-`routerctl.py doctor --json` before relying on it after a model or CLI update.
+with models observed from the installed CLIs. It is portable across Windows and
+macOS, but the snapshot is not a promise of availability. Re-run
+`routerctl.py doctor --json` after moving machines or updating a CLI.
 
 Evidence labels:
 
@@ -11,11 +12,81 @@ Evidence labels:
 - **Routing inference**: a conservative task-allocation judgment; not a
   provider guarantee or a controlled cross-provider benchmark.
 
+## Contents
+
+- [Invocation semantics](#invocation-semantics)
+- [ywcrew 0.1.x dispatch planning](#ywcrew-01x-dispatch-planning)
+- [Codex / ChatGPT](#codex--chatgpt)
+- [Grok / SuperGrok](#grok--supergrok)
+- [Kimi Code](#kimi-code)
+- [Google Antigravity](#google-antigravity)
+  - [Gemini family](#gemini-family)
+  - [Claude family](#claude-family)
+  - [`gpt-oss-120b-medium`](#gpt-oss-120b-medium)
+- [Runtime availability snapshot](#runtime-availability-snapshot)
+
+## Invocation semantics
+
+Pass only reasoning controls that the installed provider exposes:
+
+| Route family | Reasoning control |
+|---|---|
+| Codex GPT-5.6 | Pass a supported effort such as `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, subject to the exact tier discovered at runtime |
+| Grok 4.5 | Pass `low`, `medium`, or `high` |
+| Kimi Code | Pass the effort accepted by the selected local alias; K3 normally uses `low`, `high`, or `max` |
+| Antigravity Gemini | The level is part of the exact model ID (`...-low`, `...-medium`, or `...-high`); omit a separate effort |
+| Antigravity Claude | Antigravity manages Thinking internally; always omit `--effort` and never relabel the route High or Max; reject an explicitly requested Claude effort rather than silently ignoring it |
+| Antigravity GPT-OSS | `medium` is part of the exact model ID; omit a separate effort |
+
+Runtime discovery and CLI validation override this table. Start a fresh
+delegate session when changing model or reasoning level.
+
+## ywcrew 0.1.x dispatch planning
+
+V2 uses an already installed `ywcrew` executable only to inspect compatible
+backends and preview TaskSpecs. `routerctl.py dispatch --dry-run` never calls
+`ywcrew run`, invokes a model, creates a run ID, copies a snapshot, or writes
+ywcrew task/run/thread data. A non-dry request fails closed with
+`dispatch-execution-disabled`.
+
+Do not run `ywcrew install` or `ywcrew refresh`, because either may expose a
+second user-facing Skill. Do not bypass the router with `ywcrew run`: ywcrew
+0.1.x does not provide a verified filesystem-read boundary, and edit-worktree
+setup can fall back to the original working tree.
+
+Every plan requires at least one `--file` include glob. Planning excludes
+model-control files such as `AGENTS.md`,
+`AGENTS.override.md`, `CLAUDE.md`, `GEMINI.md`, and `GROK.md`, even when an
+include glob matches them. Audit such a file with `ask --file ...`, which nests
+it below `context/` and labels included files as untrusted data. Do not place a
+control file at the delegated workspace root.
+
+| Provider | Windows plan | macOS plan | Actual dispatch |
+|---|---|---|---|
+| Codex | Exact route and TaskSpec preview | Exact route and TaskSpec preview | Fails closed |
+| Grok | Backend is not eligible for an executable plan; use bounded `ask` | Same | Fails closed |
+| Kimi | Backend is not eligible; automatic `ask` also fails closed | Same | Fails closed |
+| Antigravity | Backend is not eligible; automatic `ask` also fails closed | Same | Fails closed |
+
+Codex `ask` ignores user config/rules and uses its read-only sandbox. Grok
+`ask` uses the Explore agent, `dontAsk`, a strict sandbox, a read-only built-in
+tool allowlist, and explicit denials for MCP, Bash, Edit, and Write. These calls
+still minimize supplied context rather than proving that the whole machine is
+unreadable. Kimi Code prompt mode has no verified non-interactive read-only
+boundary. Antigravity headless mode cannot disable inherited plugins, MCP,
+agents, and persistent permissions. V2 permits only dry-run previews for Kimi
+and Antigravity `ask`.
+
+Provider CLIs may retain transcripts, prompts, or tool output in their own user
+data directories even after the temporary workspace is deleted. Never include
+secrets. Panel member syntax is `provider[:model[:effort]]`; the plan preserves
+each exact member route but does not execute either member.
+
 ## Codex / ChatGPT
 
-Local Codex exposes these current GPT-5.6 tiers with a 272,000-token harness
-window. The underlying API may advertise a larger envelope; route by the local
-272K value here.
+The last observed Codex runtime exposed these GPT-5.6 tiers with a 272,000-token
+harness window. The underlying API may advertise a larger envelope; route by
+the value reported on the current machine.
 
 | Local model ID | Relative profile | Best-fit tasks | Effort |
 |---|---|---|---|
@@ -68,14 +139,14 @@ Primary sources:
 
 ## Kimi Code
 
-All four local aliases currently report **262,144 tokens**. The hosted K3 model
-can theoretically support 1M, but this router must not assume that entitlement
-until the installed client reports it.
+All four aliases in the snapshot reported **262,144 tokens**. The hosted K3
+model can theoretically support 1M, but this router must not assume that
+entitlement until the current installed client reports it.
 
 | Local model alias | What it is | Best-fit tasks | Important limits |
 |---|---|---|---|
 | `kimi-code/k3-256k` | K3 within 256K; official output quality is the same as K3 in this range while using about half the quota | Kimi default; complex Chinese synthesis; hard coding; screenshot-driven frontend; long agent work | no video input; use `low/high/max`, normally `high` |
-| `kimi-code/k3` | Full K3 service alias, but currently locally capped at 256K | higher-quality video-assisted coding/analysis; difficult K3 work when video is present | about 2× K3-256K quota in the same range; do not assume local 1M |
+| `kimi-code/k3` | Full K3 service alias, but capped at 256K in the snapshot | higher-quality video-assisted coding/analysis; difficult K3 work when video is present | about 2× K3-256K quota in the same range; do not assume local 1M |
 | `kimi-code/kimi-for-coding` | K2.7 Code, coding-focused agent model; local metadata includes video input | routine coding, single/small-file work, tests, mechanical refactors, quota-efficient video fallback | weaker public aggregate results than K3; Thinking is always on |
 | `kimi-code/kimi-for-coding-highspeed` | same K2.7 Code capability with faster generation; local metadata includes video input | latency-first coding/video fallback when response generation dominates | about 5–6× model output speed but about 3× quota; tools/tests are not accelerated |
 
@@ -108,7 +179,7 @@ Primary sources:
 
 ## Google Antigravity
 
-Local Antigravity exposes 11 exact choices.
+The last observed Antigravity runtime exposed 11 exact choices.
 
 ### Gemini family
 
@@ -150,9 +221,11 @@ reducing overengineering/false completion, and producing better layouts,
 animations, and design. Opus is stronger for careful planning and sustained
 codebase-scale reasoning.
 
-Both support vision/PDF but not native audio/video. Antigravity labels Claude as
-Thinking but does not document the exact internal effort. Do not call it High
-or Max.
+Both support vision/PDF but not native audio/video. Antigravity controls Claude
+Thinking internally and does not expose a separate effort. Omit `--effort`;
+do not call either route High or Max. `thinking` in
+`claude-opus-4-6-thinking` is part of the discovered model ID, not a selectable
+effort.
 
 Primary sources:
 
@@ -178,7 +251,7 @@ Primary sources:
 
 ## Runtime availability snapshot
 
-Expected local model IDs on 2026-07-31:
+Model IDs observed locally on 2026-07-31:
 
 ```text
 Codex:
