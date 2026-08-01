@@ -24,12 +24,21 @@ the result, validate its output, and return one coherent answer.
    an exact-model choice that is ambiguous, consequential, or unfamiliar.
 4. Read [references/capability-matrix.md](references/capability-matrix.md) for the
    scoring rules, decision tree, and fallback order.
-5. Discover the models actually exposed on this Mac and inspect quota:
+5. Discover the models actually exposed on this machine (macOS or Windows) and
+   inspect quota:
 
 ```bash
-python3 scripts/routerctl.py doctor --json
-python3 scripts/routerctl.py status --json
+python scripts/routerctl.py doctor --json
+python scripts/routerctl.py status --json
 ```
+
+   Notes for quota:
+   - Prefer `codexbar-cli` on Windows (GUI `codexbar.exe` does not print JSON).
+   - CodexBar fields may be camelCase or snake_case; `routerctl` accepts both.
+   - For Grok/SuperGrok, if CodexBar cannot read browser cookies, `status` falls
+     back to Grok CLI weekly billing (`creditUsagePercent`, Build/Chat split),
+     using `~/.grok/auth.json` or Hermes `xai-oauth` tokens when present.
+     Treat that weekly remaining percent as the Grok quota signal.
 
 6. Prefer runtime truth over marketing specifications. A locally reported
    context limit, available-model list, or quota family wins over a provider's
@@ -60,11 +69,11 @@ python3 scripts/routerctl.py recommend \
   latency-sensitive work, and Sol for the hardest agentic coding/review.
 - Use Grok 4.5 for live Web/X research and as a strong long-horizon engineering
   route; search must be explicitly enabled for facts newer than its cutoff.
-- Use Kimi K3-256K as Kimi's quota-efficient default within this Mac's detected
-  256K limit. Use full K3 when video quality or difficult video-assisted coding
-  dominates. The locally exposed K2.7 routes also advertise video input and can
-  be speed/quota fallbacks. Use K2.7 Coding for routine coding and Highspeed
-  only when generation latency dominates tool time.
+- Use Kimi K3-256K as Kimi's quota-efficient default within this machine's
+  detected 256K limit. Use full K3 when video quality or difficult
+  video-assisted coding dominates. The locally exposed K2.7 routes also
+  advertise video input and can be speed/quota fallbacks. Use K2.7 Coding for
+  routine coding and Highspeed only when generation latency dominates tool time.
 - Use Gemini 3.6 Flash Medium as Antigravity's default workhorse, Low for small
   fast tasks, and High for harder multi-step work. Use Gemini 3.1 Pro High for
   algorithms, architecture, research-to-code, or novel interactive visuals.
@@ -87,12 +96,16 @@ python3 scripts/routerctl.py recommend \
 ## Quota and fallback policy
 
 - Treat 20% remaining as low and 5% as critical.
-- For Antigravity, evaluate Gemini and Claude/GPT quota families separately.
+- For Antigravity, evaluate Gemini and Claude/GPT quota families separately
+  (window names like `Claude Sonnet…` / `GPT-OSS…` count as Claude/GPT family).
+- For Grok, prefer the weekly SuperGrok included remaining percent from
+  `status` (`details.source == grok-cli-billing` when fallback was used). Do not
+  confuse it with short 2-hour rate-limit windows.
 - Down-rank a low route. Exclude a critical route unless explicitly requested or
   no adequate alternative exists.
 - Treat missing quota as unknown, not exhausted.
-- Use CodexBar only as a routing signal; never describe its estimate as provider
-  billing truth.
+- Use CodexBar / CLI billing only as a routing signal; never describe the
+  estimate as provider billing truth.
 - If a chosen model fails for shallow reasoning, first retry the same family at
   a higher effort when safe. If it fails for modality, availability, or quota,
   switch families.
