@@ -70,6 +70,7 @@ PROVIDER_CANDIDATES = {
         str(Path.home() / "AppData/Roaming/npm/agy.cmd"),
         "agy",
     ],
+    # Prefer CLI binary on Windows; GUI codexbar.exe does not emit usage JSON.
     "codexbar": [
         "codexbar-cli",
         "codexbar-cli.exe",
@@ -946,6 +947,21 @@ def _is_finite_number(value: Any) -> bool:
 
 
 def collect_windows(usage: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse CodexBar usage windows (camelCase or snake_case)."""
+
+    def _used_percent(window: dict[str, Any]) -> float | None:
+        for key in ("usedPercent", "used_percent"):
+            value = window.get(key)
+            if isinstance(value, (int, float)):
+                return float(value)
+        return None
+
+    def _resets_at(window: dict[str, Any]) -> Any:
+        return window.get("resetsAt", window.get("resets_at"))
+
+    def _is_informational(window: dict[str, Any]) -> bool:
+        return bool(window.get("isInformational", window.get("is_informational")))
+
     windows: list[dict[str, Any]] = []
     for key in (
         "primary",
@@ -1153,10 +1169,12 @@ def quota_families(
 ) -> dict[str, dict[str, Any]]:
     if provider != "antigravity":
         return {"all": summarize_windows(windows)}
+
+    def _name(window: dict[str, Any]) -> str:
+        return str(window.get("name", "")).casefold()
+
     gemini = [
-        window
-        for window in windows
-        if str(window.get("name", "")).casefold().startswith("gemini")
+        window for window in windows if _name(window).startswith("gemini")
     ]
     claude_gpt = [
         window
@@ -1635,10 +1653,13 @@ def query_provider_status(provider: str, timeout: int) -> dict[str, Any]:
         "codexbar-execution-error",
         "invalid-codexbar-json",
     }
-    if (
-        result.get("state") == "error"
-        or result.get("reason") in transient_reasons
-    ):
+    reason = result.get("reason") or ""
+    retry = result.get("state") == "error" or result.get(
+        "reason"
+    ) in transient_reasons or (
+        isinstance(reason, str) and "cookie" in reason.casefold()
+    )
+    if retry:
         result = _query_provider_status_once(provider, timeout)
     if (
         provider == "grok"
