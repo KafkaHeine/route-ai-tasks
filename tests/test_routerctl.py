@@ -456,6 +456,56 @@ class CodexBarParsingTests(unittest.TestCase):
         self.assertEqual("snake", by_name["secondary"]["resetsAt"])
         self.assertEqual("named-reset", by_name["Named"]["resetsAt"])
 
+    def test_model_specific_codexbar_window_is_preserved(self) -> None:
+        windows = routerctl.collect_windows(
+            {
+                "modelSpecific": {
+                    "used_percent": 35,
+                    "resets_at": "model-reset",
+                }
+            }
+        )
+
+        self.assertEqual(
+            [("modelSpecific", 65.0, "model-reset")],
+            [
+                (
+                    window["name"],
+                    window["remainingPercent"],
+                    window["resetsAt"],
+                )
+                for window in windows
+            ],
+        )
+
+    def test_grok_cli_billing_fallback_is_used_without_codexbar(self) -> None:
+        billing = {
+            "provider": "grok",
+            "state": "ok",
+            "eligible": True,
+            "cliAvailable": True,
+            "remainingPercent": 82.0,
+            "windows": [],
+            "quotaFamilies": {"all": {"state": "ok"}},
+        }
+
+        def resolve(provider: str) -> str | None:
+            return None if provider == "codexbar" else f"C:/trusted/{provider}.exe"
+
+        with mock.patch.object(
+            routerctl,
+            "resolve_executable",
+            side_effect=resolve,
+        ), mock.patch.object(
+            routerctl,
+            "_query_grok_weekly_billing",
+            return_value=billing,
+        ) as billing_query:
+            status = routerctl._query_provider_status_once("grok", 1)
+
+        self.assertEqual(billing, status)
+        billing_query.assert_called_once_with(timeout=1)
+
     def test_provider_usage_known_false_is_not_treated_as_real_quota(self) -> None:
         for spelling in ("usageKnown", "usage_known"):
             item = {

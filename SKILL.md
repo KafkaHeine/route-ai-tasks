@@ -72,6 +72,14 @@ The supported command surface is `doctor`, `status`, `recommend`, `ask`, and
 `plan`. `--priority` accepts `balanced`, `quality`, `speed`, or `quota`.
 Use the relevant subcommand's `--help` after upgrading.
 
+On Windows, prefer the `codexbar-cli` executable because the CodexBar GUI does
+not emit usage JSON. The router accepts both camelCase and snake_case CodexBar
+fields. For Grok/SuperGrok, if browser-cookie usage is unavailable, `status`
+may fall back to the Grok CLI billing endpoint using a local `~/.grok/auth.json`
+or Hermes `xai-oauth` token. That fallback reports the weekly included
+SuperGrok percentage (and product windows when supplied), not a short rate-limit
+window; treat it as a routing signal rather than provider billing truth.
+
 ## Choose the execution pattern
 
 - Use `status` for a quota question. Report each applicable window and its

@@ -46,27 +46,37 @@ PROVIDER_CANDIDATES = {
         "/Applications/ChatGPT.app/Contents/Resources/codex",
         str(Path.home() / ".local/bin/codex"),
         str(Path.home() / ".local/bin/codex.exe"),
+        str(Path.home() / "AppData/Roaming/npm/codex.cmd"),
+        str(Path.home() / "AppData/Roaming/npm/codex"),
         "codex",
     ],
     "grok": [
         str(Path.home() / ".grok/bin/grok"),
         str(Path.home() / ".grok/bin/grok.exe"),
+        str(Path.home() / "AppData/Roaming/npm/grok.cmd"),
         "grok",
     ],
     "kimi": [
         str(Path.home() / ".kimi-code/bin/kimi"),
         str(Path.home() / ".kimi-code/bin/kimi.exe"),
+        str(Path.home() / "AppData/Roaming/npm/kimi.cmd"),
         "kimi",
     ],
     "antigravity": [
         str(Path.home() / ".local/bin/agy"),
         str(Path.home() / ".local/bin/agy.exe"),
+        str(Path.home() / "AppData/Local/agy/bin/agy.exe"),
+        str(Path.home() / "AppData/Local/agy/bin/agy"),
+        str(Path.home() / "AppData/Roaming/npm/agy.cmd"),
         "agy",
     ],
     "codexbar": [
+        "codexbar-cli",
+        "codexbar-cli.exe",
+        str(Path.home() / "AppData/Local/Programs/CodexBar/codexbar-cli.exe"),
         "/opt/homebrew/bin/codexbar",
         "/usr/local/bin/codexbar",
-        "codexbar-cli",
+        str(Path.home() / "AppData/Local/Programs/CodexBar/codexbar.exe"),
         "codexbar",
     ],
 }
@@ -937,7 +947,13 @@ def _is_finite_number(value: Any) -> bool:
 
 def collect_windows(usage: dict[str, Any]) -> list[dict[str, Any]]:
     windows: list[dict[str, Any]] = []
-    for key in ("primary", "secondary", "tertiary"):
+    for key in (
+        "primary",
+        "secondary",
+        "tertiary",
+        "model_specific",
+        "modelSpecific",
+    ):
         window = usage.get(key)
         usage_known = (
             window.get("usageKnown", window.get("usage_known", True))
@@ -1147,7 +1163,8 @@ def quota_families(
         for window in windows
         if (
             "claude/gpt" in str(window.get("name", "")).casefold()
-            or str(window.get("name", "")).casefold().startswith("claude")
+            or "claude" in str(window.get("name", "")).casefold()
+            or "gpt-oss" in str(window.get("name", "")).casefold()
             or str(window.get("name", "")).casefold().startswith("gpt")
         )
     ]
@@ -1166,6 +1183,147 @@ def quota_families(
     return {
         "gemini": gemini_summary,
         "claude-gpt": claude_gpt_summary,
+    }
+
+
+def _load_grok_auth_key() -> tuple[str | None, str | None]:
+    """Return a Grok CLI token and optional user id for billing lookup."""
+    grok_auth = Path.home() / ".grok" / "auth.json"
+    if grok_auth.is_file():
+        try:
+            payload = json.loads(grok_auth.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            payload = None
+        if isinstance(payload, dict):
+            for value in payload.values():
+                if not isinstance(value, dict):
+                    continue
+                token = value.get("key") or value.get("access_token")
+                if isinstance(token, str) and token:
+                    user_id = value.get("user_id") or value.get("principal_id")
+                    return token, user_id if isinstance(user_id, str) else None
+
+    hermes_candidates = [Path.home() / "AppData/Local/hermes/auth.json"]
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    if local_appdata:
+        hermes_candidates.append(Path(local_appdata) / "hermes" / "auth.json")
+    for auth_path in hermes_candidates:
+        if not auth_path.is_file():
+            continue
+        try:
+            payload = json.loads(auth_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        providers = payload.get("providers") if isinstance(payload, dict) else None
+        if not isinstance(providers, dict):
+            continue
+        xai = providers.get("xai-oauth")
+        if not isinstance(xai, dict):
+            continue
+        tokens = xai.get("tokens") if isinstance(xai.get("tokens"), dict) else {}
+        token = tokens.get("access_token") or xai.get("access_token")
+        if isinstance(token, str) and token:
+            return token, None
+    return None, None
+
+
+def _query_grok_weekly_billing(timeout: int = 20) -> dict[str, Any] | None:
+    """Read SuperGrok weekly included usage when CodexBar is unavailable."""
+    import urllib.error
+    import urllib.request
+
+    token, user_id = _load_grok_auth_key()
+    if not token:
+        return None
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-XAI-Token-Auth": "xai-grok-cli",
+        "Accept": "application/json",
+        "User-Agent": "route-ai-tasks/routerctl",
+        "x-grok-client-mode": "cli",
+        "x-grok-client-version": "routerctl",
+    }
+    if user_id:
+        headers["x-userid"] = user_id
+    request = urllib.request.Request(
+        "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+        headers=headers,
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    config = payload.get("config") if isinstance(payload, dict) else None
+    if not isinstance(config, dict):
+        return None
+    used = config.get("creditUsagePercent")
+    if not _is_finite_number(used):
+        return None
+    remaining = round(max(0.0, 100.0 - float(used)), 2)
+    period = config.get("currentPeriod")
+    period = period if isinstance(period, dict) else {}
+    resets_at = period.get("end") or config.get("billingPeriodEnd")
+    windows: list[dict[str, Any]] = [
+        {
+            "name": "weekly-included",
+            "remainingPercent": remaining,
+            "resetsAt": resets_at,
+            "usedPercent": float(used),
+        }
+    ]
+    products = config.get("productUsage")
+    if isinstance(products, list):
+        for row in products:
+            if not isinstance(row, dict) or not _is_finite_number(
+                row.get("usagePercent")
+            ):
+                continue
+            product = str(row.get("product") or "product")
+            product_used = float(row["usagePercent"])
+            windows.append(
+                {
+                    "name": product,
+                    "remainingPercent": round(
+                        max(0.0, 100.0 - product_used),
+                        2,
+                    ),
+                    "resetsAt": resets_at,
+                    "usedPercent": product_used,
+                }
+            )
+    cli_available = bool(resolve_executable("grok"))
+    prepaid = config.get("prepaidBalance")
+    on_demand_used = config.get("onDemandUsed")
+    return {
+        "provider": "grok",
+        "state": quota_state(remaining, cli_available=cli_available),
+        "eligible": cli_available and remaining > 5,
+        "cliAvailable": cli_available,
+        "reason": None,
+        "remainingPercent": remaining,
+        "windows": windows,
+        "quotaFamilies": {"all": summarize_windows(windows)},
+        "details": {
+            "source": "grok-cli-billing",
+            "periodType": period.get("type"),
+            "periodStart": period.get("start") or config.get("billingPeriodStart"),
+            "periodEnd": resets_at,
+            "creditUsagePercent": float(used),
+            "prepaidBalance": (
+                prepaid.get("val") if isinstance(prepaid, dict) else prepaid
+            ),
+            "onDemandUsed": (
+                on_demand_used.get("val")
+                if isinstance(on_demand_used, dict)
+                else on_demand_used
+            ),
+        },
     }
 
 
@@ -1328,9 +1486,19 @@ def _query_provider_status_once(
 ) -> dict[str, Any]:
     executable = resolve_executable("codexbar")
     cli_available = bool(resolve_executable(provider))
+
+    def fallback(status: dict[str, Any]) -> dict[str, Any]:
+        if provider == "grok":
+            grok = _query_grok_weekly_billing(timeout=timeout)
+            if grok is not None:
+                return grok
+        return status
+
     if not executable:
-        return _unknown_status(
-            provider, cli_available, "codexbar-not-installed"
+        return fallback(
+            _unknown_status(
+                provider, cli_available, "codexbar-not-installed"
+            )
         )
     try:
         result = run_probe(
@@ -1345,41 +1513,49 @@ def _query_provider_status_once(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return _unknown_status(
-            provider, cli_available, "codexbar-timeout"
+        return fallback(
+            _unknown_status(
+                provider, cli_available, "codexbar-timeout"
+            )
         )
     except OSError:
-        return _unknown_status(
-            provider, cli_available, "codexbar-execution-error"
+        return fallback(
+            _unknown_status(
+                provider, cli_available, "codexbar-execution-error"
+            )
         )
     if result.returncode != 0:
-        return _unknown_status(
-            provider,
-            cli_available,
-            f"codexbar-exit-{result.returncode}",
-            state="error",
+        return fallback(
+            _unknown_status(
+                provider,
+                cli_available,
+                f"codexbar-exit-{result.returncode}",
+                state="error",
+            )
         )
 
     try:
         payload = json.loads(result.stdout)
         item = payload[0] if isinstance(payload, list) and payload else payload
     except (json.JSONDecodeError, TypeError):
-        return _unknown_status(
-            provider, cli_available, "invalid-codexbar-json"
+        return fallback(
+            _unknown_status(
+                provider, cli_available, "invalid-codexbar-json"
+            )
         )
 
     if not isinstance(item, dict):
         item = {}
     if item.get("error"):
         error = item["error"]
-        fallback = _diagnostic_status_fallback(
+        diagnostic_fallback = _diagnostic_status_fallback(
             executable,
             provider,
             cli_available,
             timeout,
         )
-        if fallback is not None:
-            return fallback
+        if diagnostic_fallback is not None:
+            return diagnostic_fallback
         if isinstance(error, dict):
             reason = (
                 error.get("message")
@@ -1394,11 +1570,13 @@ def _query_provider_status_once(
             if _is_operational_provider_error(provider, reason)
             else "error"
         )
-        return _unknown_status(
-            provider,
-            cli_available,
-            reason,
-            state=state,
+        return fallback(
+            _unknown_status(
+                provider,
+                cli_available,
+                reason,
+                state=state,
+            )
         )
 
     usage = item.get("usage") if isinstance(item.get("usage"), dict) else {}
@@ -1411,6 +1589,10 @@ def _query_provider_status_once(
     )
     windows = [] if usage_known is False else collect_windows(usage)
     summary = summarize_windows(windows)
+    if provider == "grok" and not windows:
+        grok = _query_grok_weekly_billing(timeout=timeout)
+        if grok is not None:
+            return grok
     freshness = quota_freshness(
         usage.get(
             "updatedAt",
@@ -1457,7 +1639,15 @@ def query_provider_status(provider: str, timeout: int) -> dict[str, Any]:
         result.get("state") == "error"
         or result.get("reason") in transient_reasons
     ):
-        return _query_provider_status_once(provider, timeout)
+        result = _query_provider_status_once(provider, timeout)
+    if (
+        provider == "grok"
+        and result.get("remainingPercent") is None
+        and result.get("state") in {"unknown", "error"}
+    ):
+        grok = _query_grok_weekly_billing(timeout=timeout)
+        if grok is not None:
+            return grok
     return result
 
 

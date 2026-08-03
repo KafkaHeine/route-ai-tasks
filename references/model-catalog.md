@@ -61,6 +61,12 @@ These controls minimize supplied context; they do not prove that the whole
 machine is unreadable. Provider CLIs may retain prompts, transcripts, or tool
 output in their user-data directories. Never include secrets.
 
+On Windows, `status` prefers `codexbar-cli` because the GUI executable does not
+print usage JSON. It accepts camelCase and snake_case CodexBar fields. If Grok
+browser cookies cannot be read, it may use the local Grok CLI or Hermes
+`xai-oauth` token to query weekly SuperGrok included usage. Treat the returned
+weekly percentage as a routing signal, not provider billing truth.
+
 
 ## Codex / ChatGPT
 
